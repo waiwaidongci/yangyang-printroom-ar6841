@@ -14,6 +14,17 @@ SPEC = {
         {"key": "forecast_days", "label": "预报天数", "default": 5, "min": 1, "max": 14, "step": 1},
         {"key": "wet_threshold", "label": "优先晨检阈值（%RH）", "default": 65, "min": 55, "max": 85, "step": 1},
     ],
+    "weekly_settings": [
+        {"key": "lag_order", "label": "日模型差分滞后阶数", "default": 2, "min": 1, "max": 7, "step": 1},
+        {"key": "wet_threshold", "label": "优先晨检阈值（%RH）", "default": 65, "min": 55, "max": 85, "step": 1},
+        {"key": "weekly_lag_order", "label": "周差分滞后阶数", "default": 1, "min": 1, "max": 4, "step": 1},
+    ],
+    "weekly_modules": {
+        "weekly": "下周晨检清单",
+        "claims": "日期领用",
+        "late_records": "晚到补录",
+    },
+    "weekly_dataset_note": "周清单只使用同一测点、同一晨检口径的台账；测齐七天的自然周才进入周均序列。",
     "modules": {
         "datasets": "晨检台账",
         "runs": "差分预报运行",
@@ -34,6 +45,26 @@ def normalize_settings(settings: dict) -> dict[str, int]:
 
     values = {}
     for item in SPEC["settings"]:
+        key = item["key"]
+        value = settings.get(key, item["default"])
+        if type(value) not in (int, float) or not item["min"] <= value <= item["max"]:
+            raise ValueError(f"{item['label']}须在 {item['min']} 至 {item['max']} 之间。")
+        if (value - item["min"]) % item["step"] != 0:
+            raise ValueError(f"{item['label']}须按步长 {item['step']} 设置。")
+        values[key] = int(value)
+    return values
+
+
+def normalize_weekly_settings(settings: dict) -> dict[str, int]:
+    """下周清单参数校验；与日回测参数分开，避免互相污染。"""
+
+    allowed = {item["key"] for item in SPEC["weekly_settings"]}
+    unknown = settings.keys() - allowed
+    if unknown:
+        raise ValueError(f"未知运行参数：{', '.join(sorted(map(str, unknown)))}。")
+
+    values = {}
+    for item in SPEC["weekly_settings"]:
         key = item["key"]
         value = settings.get(key, item["default"])
         if type(value) not in (int, float) or not item["min"] <= value <= item["max"]:

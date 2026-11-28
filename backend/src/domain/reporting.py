@@ -6,6 +6,7 @@ from statistics import mean
 from .evaluation import BacktestDay, ForecastDay
 from .inputs import MissingRange
 from .model import DifferenceAR, Prediction
+from .weekly import WeeklyPlan
 
 
 def iso_day(day: int) -> str:
@@ -149,4 +150,122 @@ def model_report(model: DifferenceAR, last: int, pair_count: int) -> dict:
         "coefficient": "系数",
         "training_pairs": "有效训练样本数",
         "fit_through": "拟合截止日",
+    }, rows)
+
+
+def weekly_plan_report(plan: WeeklyPlan) -> dict:
+    """目标自然周的周均预报与七天交班清单。"""
+
+    forecast = plan.forecast
+    points = plan.complete_weeks
+    first = iso_day(points[0].monday) if points else None
+    last = iso_day(points[-1].monday) if points else None
+    if forecast is None:
+        mean_text = "无解"
+        order_text = "未知"
+        samples = 0
+    else:
+        mean_text = f"{forecast.mean:.3f}"
+        order_text = str(len(forecast.model.weights))
+        samples = forecast.sample_count
+    if plan.days:
+        window = f"目标自然周 {iso_day(plan.target_monday)} 至 {iso_day(plan.target_sunday)}，"
+    else:
+        window = "目标自然周暂无法确定，"
+    summary = (
+        f"{window}周均预报 {mean_text}%RH；完整周 {len(points)} 个"
+        + (f"（{first} 至 {last}）" if first else "")
+        + f"，周差分 AR({order_text}) 训练样本 {samples} 个。"
+    )
+    if plan.conflict:
+        summary += f"本版无解：{plan.conflict}"
+    if plan.retained:
+        summary += "（已保留上一版清单。）"
+
+    rows = []
+    for item in plan.days:
+        rows.append({
+            "date": iso_day(item.day),
+            "weekday": item.weekday,
+            "status": item.status,
+            "restored_humidity": measurement(item.restored),
+            "adjustment": measurement(item.adjustment),
+            "forecast_humidity": measurement(item.forecast),
+            "boundary": item.boundary,
+            "applied_change": measurement(item.applied_change),
+            "claimed_humidity": measurement(item.claimed_value),
+            "action": item.action,
+        })
+
+    table = report_table("weekly_plan", "下周晨检清单（周均约束）", {
+        "date": "晨检日期",
+        "weekday": "星期",
+        "status": "预报状态",
+        "restored_humidity": "日模型还原值（%RH）",
+        "adjustment": "周均调整值（百分点）",
+        "forecast_humidity": "日预报（%RH）",
+        "boundary": "物理边界",
+        "applied_change": "相对前一日变化（百分点）",
+        "claimed_humidity": "领用值（%RH）",
+        "action": "交班安排",
+    }, rows)
+
+    mean_row = {
+        "target_monday": iso_day(plan.target_monday) if plan.days else None,
+        "target_sunday": iso_day(plan.target_sunday) if plan.days else None,
+        "weekly_raw_mean": measurement(forecast.raw_mean) if forecast else None,
+        "weekly_mean": measurement(forecast.mean) if forecast else None,
+        "weekly_boundary": forecast.boundary if forecast else None,
+        "weekly_samples": forecast.sample_count if forecast else 0,
+        "weekly_order": len(forecast.model.weights) if forecast else None,
+        "weekly_steps": forecast.steps if forecast else None,
+        "complete_weeks": len(points),
+        "minimum_pairs": plan.minima,
+        "shift": measurement(plan.shift),
+        "objective": measurement(plan.objective),
+        "week_sum": measurement(sum(day.forecast for day in plan.days if day.forecast is not None))
+        if plan.solvable else None,
+        "status": "无解" if plan.conflict else "已预报",
+        "note": plan.conflict or "七天均值严格等于周预报。",
+    }
+    mean_table = report_table("weekly_mean", "下周周均预报", {
+        "target_monday": "目标周周一",
+        "target_sunday": "目标周周日",
+        "weekly_raw_mean": "周均还原原值（%RH）",
+        "weekly_mean": "周均限幅预报（%RH）",
+        "weekly_boundary": "物理边界",
+        "weekly_samples": "周训练样本数",
+        "weekly_order": "周滞后阶数",
+        "weekly_steps": "自完整周递推步数",
+        "complete_weeks": "测齐七天的自然周数",
+        "minimum_pairs": "周训练样本下限",
+        "shift": "统一调整值（百分点）",
+        "objective": "平方偏差和",
+        "week_sum": "七天预报合计（%RH）",
+        "status": "清单状态",
+        "note": "说明",
+    }, [mean_row])
+    return mean_table, table
+
+
+def weekly_pending_report(plan: WeeklyPlan) -> dict:
+    """待领用的目标周日列表，供开门班按日期取用。"""
+
+    rows = []
+    for item in plan.days:
+        if item.claimed:
+            continue
+        rows.append({
+            "date": iso_day(item.day),
+            "weekday": item.weekday,
+            "forecast_humidity": measurement(item.forecast),
+            "status": item.status,
+            "action": item.action,
+        })
+    return report_table("weekly_pending", "待领用日期", {
+        "date": "晨检日期",
+        "weekday": "星期",
+        "forecast_humidity": "日预报（%RH）",
+        "status": "预报状态",
+        "action": "建议安排",
     }, rows)

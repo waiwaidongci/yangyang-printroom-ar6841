@@ -7,11 +7,12 @@ from .evaluation import forecast_future, rolling_backtest
 from .fixtures import demo_rows
 from .inputs import missing_ranges, normalize_rows, readings_by_day
 from .model import fit_difference_ar, minimum_pairs, training_pairs
-from .reporting import backtest_report, forecast_report, gaps_report, iso_day, model_report
-from .spec import SPEC, normalize_settings
+from .reporting import backtest_report, forecast_report, gaps_report, iso_day, model_report, weekly_plan_report
+from .spec import SPEC, normalize_settings, normalize_weekly_settings
+from .weekly import build_weekly_plan
 
 
-__all__ = ["SPEC", "demo_rows", "normalize_rows", "analyze"]
+__all__ = ["SPEC", "demo_rows", "normalize_rows", "analyze", "analyze_weekly"]
 
 
 def analyze(rows: list[dict], settings: dict) -> dict:
@@ -82,5 +83,61 @@ def analyze(rows: list[dict], settings: dict) -> dict:
             gaps_report(gaps, last, order, first_backtest),
             model_report(model, last, len(pairs)),
         ],
+        "warnings": warnings,
+    }
+
+
+def analyze_weekly(rows: list[dict], settings: dict, claims: dict | None = None) -> dict:
+    """在下周晨检清单口径下计算周均预报与七天分配。
+
+    与 ``analyze`` 的日模型回测分开：这里只输出目标自然周的周均预报与七天
+    清单。``claims`` 是已领用日期到领用值的映射。周清单参数见
+    ``SPEC['weekly_settings']``，与日回测参数相互独立。
+    """
+
+    configuration = normalize_weekly_settings(settings)
+    weekly_order = configuration["weekly_lag_order"]
+    daily_order = configuration["lag_order"]
+    readings = readings_by_day(normalize_rows(rows))
+    plan = build_weekly_plan(
+        readings, weekly_order, configuration["wet_threshold"], claims, daily_order=daily_order
+    )
+    mean_table, plan_table = weekly_plan_report(plan)
+
+    warnings = []
+    if plan.conflict:
+        warnings.append(f"周均清单无解：{plan.conflict}")
+    weeks = len(plan.complete_weeks)
+    warnings.append(
+        f"周差分模型只使用测齐七天的自然周，当前 {weeks} 个完整周、训练样本"
+        f"{plan.forecast.sample_count if plan.forecast else 0} 个（下限 {plan.minima}）。"
+    )
+    if plan.solvable:
+        total = sum(day.forecast for day in plan.days)
+        summary = (
+            f"目标自然周 {iso_day(plan.target_monday)} 至 {iso_day(plan.target_sunday)}，"
+            f"周均预报 {plan.weekly_mean:.3f}%RH；七天日预报合计 {total:.3f}%RH，"
+            f"均值与周预报一致，调整值 {plan.shift:+.3f} 个百分点。"
+        )
+    elif plan.days:
+        summary = (
+            f"目标自然周 {iso_day(plan.target_monday)} 至 {iso_day(plan.target_sunday)} "
+            f"周均清单暂无法给出：{plan.conflict}"
+        )
+    else:
+        summary = f"周均清单暂无法给出：{plan.conflict}"
+
+    return {
+        "summary": summary,
+        "metrics": {
+            "目标周周一": iso_day(plan.target_monday) if plan.days else None,
+            "目标周周日": iso_day(plan.target_sunday) if plan.days else None,
+            "周均预报（%RH）": plan.weekly_mean if plan.solvable else None,
+            "完整自然周数": weeks,
+            "周训练样本数": plan.forecast.sample_count if plan.forecast else 0,
+            "统一调整值（百分点）": plan.shift,
+            "平方偏差和": plan.objective,
+        },
+        "tables": [mean_table, plan_table],
         "warnings": warnings,
     }

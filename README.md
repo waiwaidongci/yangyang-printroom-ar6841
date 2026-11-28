@@ -25,6 +25,16 @@ API 默认监听 `127.0.0.1:19345`。接口文档在 `/api/docs`，机器可读�
 3. `POST /api/runs` 提交 `dataset_id`、`label` 和可选的 `settings`。响应包含运行 ID 及最终状态。`GET /api/runs/{id}` 返回业务指标、表格或失败原因。
 4. 负责人调用 `POST /api/runs/{id}/review`，提交 `decision`（`approved` 或 `rejected`）和 `note`。批准后可通过 `GET /api/runs/{id}/export/{table_key}` 下载业务表。表名和字段从运行结果取得。
 
+## 下周周均清单
+
+日回测之外，系统另供一份「下周晨检清单」：只取测齐七天的自然周拟合周均差分模型，预报下一自然周的周均湿度，并把周均约束分摊到七个自然日（0–100%RH，七天均值严格等于周预报）。
+
+1. `POST /api/weekly` 提交 `dataset_id`，可选 `settings`（`weekly_lag_order`、`lag_order`、`wet_threshold`）。响应含目标周、周均预报、七天清单与 `revision`。
+2. `POST /api/weekly/{id}/claims` 提交 `expected_revision` 与 `dates`，领走部分日期；领走的预报值此后不再改动，其余日期重新分配。
+3. `POST /api/weekly/{id}/late-records` 补录晚到的同口径实测并重算。重算无解时保留旧清单并标记冲突（响应含 `conflict`、`retained`）。
+4. `POST /api/weekly/{id}/review` 由负责人提交 `expected_revision`、`decision`、`note`。领用与复核都要带自己看到的 `revision`；有人先办时后办方收到 409，须按先办结果刷新核对。
+5. 批准且无冲突后，`GET /api/weekly/{id}/export/{table_key}` 下载 `weekly_mean`、`weekly_plan` 或 `weekly_pending` 表。
+
 ## 代码与配置
 
 - `backend/src/domain` 实现数据规范、模拟样本和业务算法。

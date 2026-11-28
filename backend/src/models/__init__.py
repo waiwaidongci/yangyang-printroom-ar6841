@@ -4,5 +4,6 @@ from .account import Account
 from .dataset import Dataset
 from .review import Review
 from .run import Run
+from .weekly import WeeklyChecklist
 
-__all__ = ['Account', 'Dataset', 'Review', 'Run']
+__all__ = ['Account', 'Dataset', 'Review', 'Run', 'WeeklyChecklist']
